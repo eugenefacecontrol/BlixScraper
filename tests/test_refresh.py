@@ -72,3 +72,63 @@ def test_interrupted_refresh_and_next_day_retry(setup):
     assert manager.status()['state']=='interrupted'
     assert manager.daily_due()
     assert not RefreshManager(replace(cfg,auto_refresh=False),db).daily_due()
+
+
+def test_failed_daily_retries_after_backoff_but_stops_after_three(setup):
+    cfg,db=setup
+    old=(datetime.now(timezone.utc)-timedelta(minutes=16)).isoformat()
+    manager=RefreshManager(cfg,db)
+    db.save_refresh_state({'state':'completed_with_errors','attempt_day':today(),'started_at':old,'finished_at':old,'attempt_count':1})
+    assert manager.daily_due()
+    db.save_refresh_state({'state':'failed','attempt_day':today(),'started_at':old,'finished_at':old,'attempt_count':3})
+    assert not manager.daily_due()
+
+
+def test_scheduler_survives_temporary_database_failure(setup,monkeypatch,caplog):
+    cfg,db=setup;manager=RefreshManager(cfg,db)
+    calls=[]
+    def due():
+        calls.append(1)
+        if len(calls)==1:raise OSError('temporary DB access')
+        return False
+    class Stop:
+        def is_set(self):return len(calls)>=2
+        def wait(self,seconds):assert seconds==60
+    manager.stop_event=Stop()
+    monkeypatch.setattr(manager,'daily_due',due)
+    manager.start_daily_scheduler();manager.scheduler.join(timeout=2)
+    assert len(calls)==2 and manager.last_scheduler_error is None
+    assert 'daily_scheduler_check_failed' in caplog.text
+
+
+def test_state_save_failure_releases_refresh_lock(setup,monkeypatch):
+    import pytest
+    cfg,db=setup;manager=RefreshManager(cfg,db)
+    def fail(state):raise OSError('cannot save')
+    monkeypatch.setattr(db,'save_refresh_state',fail)
+    with pytest.raises(OSError):manager.start()
+    assert not manager.status()['running']
+
+
+def test_final_state_save_failure_releases_lock(setup,monkeypatch):
+    cfg,db=setup;manager=RefreshManager(cfg,db)
+    class FakeCollector:
+        def __init__(self,c,d):pass
+        def refresh(self):return {}
+    monkeypatch.setattr('blixscraper.refresh.Collector',FakeCollector)
+    original=db.save_refresh_state
+    def save(state):
+        if state['state']=='completed':raise OSError('cannot persist result')
+        original(state)
+    monkeypatch.setattr(db,'save_refresh_state',save)
+    manager.start();manager.worker.join(timeout=2)
+    assert not manager.status()['running']
+
+
+def test_retry_failed_pages_even_when_listings_fresh_and_interrupted_same_day(setup):
+    cfg,db=setup;manager=RefreshManager(cfg,db)
+    old=(datetime.now(timezone.utc)-timedelta(minutes=16)).isoformat()
+    for s in cfg.stores:db.save_coverage(s,{'listing_fetched_at':datetime.now(timezone.utc).isoformat()})
+    for state in ('completed_with_errors','running'):
+        db.save_refresh_state({'state':state,'attempt_day':today(),'started_at':old,'attempt_count':1})
+        assert manager.daily_due()

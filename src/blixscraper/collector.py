@@ -2,6 +2,9 @@
 from datetime import datetime, timezone
 import re
 import fcntl
+import logging
+
+log=logging.getLogger("blixscraper")
 from pathlib import Path
 import time
 from urllib.parse import urljoin, urlparse
@@ -85,6 +88,7 @@ class Collector:
             self.blocked_stores.add(store)
         response.raise_for_status()
         ts = timestamp()
+        log.info('http_completed url=%s status=%s',url,response.status_code)
         self.db.save_page(url,ts,response.text)
         return response.text,ts
 
@@ -106,6 +110,7 @@ class Collector:
         report = {'attempted_at':timestamp(), 'day':today(), 'status':'partial', 'discovery_complete':False,
                   'active_leaflets':[], 'unknown_date_leaflets':[], 'leaflets':[], 'errors':[], 'offers_collected':0,
                   'catalog_complete':False, 'reason':'Public HTML does not prove a complete catalogue or promotion terms.'}
+        log.info('store_collection_started store=%s archive=%s',store,since is not None)
         collected = {}
         def ingest(html,url,ts,expected=None):
             rows = extract_offers(html)
@@ -160,12 +165,14 @@ class Collector:
                         lr['pages_fetched'] += 1
                         pending += [p for p in page_links(h,ref['url']) if p not in seen and p not in pending]
                     except (httpx.HTTPError, ValueError, RuntimeError) as e:
+                        log.warning('leaflet_fetch_failed store=%s url=%s error_type=%s error=%s',store,u,type(e).__name__,e)
                         lr['errors'].append(f'{u}: {e}')
                         if store in self.blocked_stores:
                             break
                 lr['pages_discovered'] = len(seen | set(pending))
                 lr['page_cap_reached'] = bool(pending)
         except (httpx.HTTPError,ValueError,RuntimeError) as e:
+            log.warning('store_collection_failed store=%s error_type=%s error=%s',store,type(e).__name__,e)
             report['errors'].append(str(e))
             report['status'] = 'error'
         self.db.save_offers(list(collected.values()))
@@ -175,4 +182,5 @@ class Collector:
             self.db.save_coverage(store,report)
         else:
             self.db.save_archive_coverage(store,report)
+        log.info('store_collection_finished store=%s offers=%s errors=%s',store,len(collected),len(report['errors'])+sum(len(x['errors']) for x in report['leaflets']))
         return report

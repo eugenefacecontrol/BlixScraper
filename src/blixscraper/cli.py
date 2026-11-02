@@ -26,6 +26,8 @@ def main():
     s = sub.add_parser('serve'); s.add_argument('--transport',choices=['stdio','streamable-http'],default='stdio')
     args=p.parse_args()
     cfg=load_config(args.config)
+    from .diagnostics import configure
+    configure(cfg.database)
     db=Database(cfg.database)
     shop=Shopping(cfg,db)
     if args.command=='serve':

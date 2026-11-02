@@ -1,11 +1,12 @@
 from pathlib import Path
 import json
 import sqlite3
-from contextlib import contextmanager
+from contextlib import contextmanager, closing
+import logging
 
 class Database:
     def __init__(self, path):
-        self.path = path
+        self.path = str(Path(path).expanduser().resolve())
         Path(path).parent.mkdir(parents=True, exist_ok=True)
         with self.connect() as db:
             db.executescript('''
@@ -25,10 +26,15 @@ class Database:
 
     @contextmanager
     def connect(self):
-        with sqlite3.connect(self.path, timeout=30) as db:
-            db.row_factory = sqlite3.Row
-            db.execute("PRAGMA foreign_keys=ON")
-            yield db
+        try:
+            with closing(sqlite3.connect(self.path, timeout=30)) as db:
+                db.row_factory = sqlite3.Row
+                db.execute("PRAGMA foreign_keys=ON")
+                with db:
+                    yield db
+        except sqlite3.Error:
+            logging.getLogger('blixscraper').exception('database_operation_failed database=%s',self.path)
+            raise
 
     def save_offers(self, offers):
         with self.connect() as db:
