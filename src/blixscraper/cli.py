@@ -13,6 +13,7 @@ def main():
     sub = p.add_subparsers(dest='command',required=True)
     sub.add_parser('refresh',help='Collect public HTML with robots, rate limit and SQLite cache')
     sub.add_parser('status')
+    s=sub.add_parser('sync-receipts'); s.add_argument('--offline',action='store_true',help='Import existing exports without accessing retailer accounts')
     s = sub.add_parser('collect-history',help='Collect visible expired leaflets; bounded, partial archive')
     s.add_argument('--since',required=True); s.add_argument('--until'); s.add_argument('--stores',nargs='+')
     s.add_argument('--max-leaflets',type=int,default=5)
@@ -52,6 +53,9 @@ def main():
             collector.client.close()
     elif args.command=='history':
         result=shop.history(args.query,args.since,args.until,args.stores,args.limit,args.offset)
+    elif args.command=='sync-receipts':
+        from .receipt_sync import ReceiptSync
+        result=ReceiptSync(cfg,db).run(export=not args.offline)
     elif args.command=='status':
         from .refresh import RefreshManager
         result={**shop.freshness(),'refresh':RefreshManager(cfg,db).status(),'auto_refresh':cfg.auto_refresh}

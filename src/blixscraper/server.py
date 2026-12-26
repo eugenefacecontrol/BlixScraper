@@ -4,6 +4,7 @@ from .config import load_config
 from .db import Database
 from .engine import Shopping
 from .refresh import RefreshManager
+from .receipt_sync import ReceiptSync
 from .diagnostics import configure, observed
 from .purchases import Purchases, PurchaseItem
 
@@ -17,6 +18,8 @@ def create_server(config=None):
     purchases = Purchases(db)
     refresh = RefreshManager(config,db)
     refresh.start_daily_scheduler()
+    receipt_sync=ReceiptSync(config,db)
+    receipt_sync.start()
     mcp = FastMCP('Blix shopping assistant', instructions=INSTRUCTIONS,host='127.0.0.1',port=8765,
                   stateless_http=True,json_response=True)
     read = ToolAnnotations(readOnlyHint=True,destructiveHint=False,idempotentHint=True,openWorldHint=False)
@@ -25,7 +28,7 @@ def create_server(config=None):
     @observed
     def data_status() -> dict:
         """Use first: check Warsaw date, refresh times, stale offers, failed leaflets and incomplete catalogue coverage. Daily collection runs in the background while this server is running. Check refresh.running/state; refresh_offers starts a manual collection."""
-        return {**shop.freshness(),'refresh':refresh.status(),'auto_refresh':config.auto_refresh,'diagnostics':{'log_file':log_path,'scheduler_alive':bool(refresh.scheduler and refresh.scheduler.is_alive()),'last_scheduler_error':refresh.last_scheduler_error}}
+        return {**shop.freshness(),'refresh':refresh.status(),'auto_refresh':config.auto_refresh,'receipt_sync':receipt_sync.status(),'diagnostics':{'log_file':log_path,'scheduler_alive':bool(refresh.scheduler and refresh.scheduler.is_alive()),'last_scheduler_error':refresh.last_scheduler_error}}
 
     @mcp.tool(annotations=ToolAnnotations(readOnlyHint=False,destructiveHint=False,idempotentHint=False,openWorldHint=True))
     @observed

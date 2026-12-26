@@ -10,6 +10,7 @@ class Database:
         Path(path).parent.mkdir(parents=True, exist_ok=True)
         with self.connect() as db:
             db.executescript('''
+            CREATE TABLE IF NOT EXISTS receipt_sync_state(id INTEGER PRIMARY KEY CHECK(id=1), payload TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS products(id TEXT PRIMARY KEY, payload TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS receipt_items(receipt_id TEXT NOT NULL REFERENCES receipts(id) ON DELETE CASCADE,
                 line_index INTEGER NOT NULL, product_id TEXT NOT NULL REFERENCES products(id), payload TEXT NOT NULL,

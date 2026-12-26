@@ -13,6 +13,7 @@ class PurchaseItem(BaseModel):
     name: str = Field(min_length=1, max_length=200)
     paid_pln: str = Field(description='Final total paid for this entire line after discounts, e.g. 19.98; not unit price')
     receipt_name: str | None = Field(default=None, max_length=200, description='Original abbreviated receipt label')
+    ean: str | None = Field(default=None, max_length=32)
     product_id: str | None = Field(default=None, description='Existing catalogue ID only for explicitly identified same product')
     category: str | None = Field(default=None, max_length=100)
     original_paid_pln: str | None = Field(default=None, description='Line total BEFORE discounts, not unit price')
@@ -75,7 +76,7 @@ class Purchases:
         conn.execute('INSERT INTO receipt_items VALUES(?,?,?,?)',(receipt_id,index,product_id,json.dumps(line,ensure_ascii=False)))
 
     def add(self,store,purchased_on,items,total_paid_pln=None,receipt_reference=None,
-            purchased_at=None,store_address=None,source_text=None,discount_total_pln=None):
+            purchased_at=None,store_address=None,source_text=None,discount_total_pln=None,source="user_receipt_text"):
         store=store.strip()
         if not store or len(store)>100 or not 1<=len(items)<=200:
             raise ValueError('Store and 1..200 receipt lines required')
@@ -122,7 +123,7 @@ class Purchases:
                 raise ValueError('Pieces per pack must be whole')
             base_qty=quantity*pack if pack is not None else quantity
             base_unit=item.package_unit if pack is not None else item.unit
-            lines.append({'product_id':item.product_id,'category':item.category,
+            lines.append({'product_id':item.product_id,'category':item.category,'ean':item.ean,
                           'original_paid_pln':format(original,'.2f') if original is not None else None,
                           'discount_pln':format(discount,'.2f') if discount is not None else None,
                           'package_quantity':format(pack.normalize(),'f') if pack is not None else None,'package_unit':item.package_unit,
@@ -152,7 +153,7 @@ class Purchases:
                  'discount_total_checked':discounts_known,'receipt_id' :id_,'store':store,'purchased_on':purchased_on,'items':lines,
                  'total_paid_pln':format(Decimal(total)/100,'.2f'),'receipt_reference':reference,
                  'total_checked':total_paid_pln is not None,'saved_at':datetime.now(timezone.utc).isoformat(),
-                 'source':'user_receipt_text','currency':'PLN'}
+                 'source':source,'currency':'PLN'}
         with self.db.connect() as db:
             inserted=db.execute('INSERT OR IGNORE INTO receipts VALUES(?,?,?,?)',(id_,purchased_on,store,json.dumps(payload,ensure_ascii=False))).rowcount
             if inserted:

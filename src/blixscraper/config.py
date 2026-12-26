@@ -12,8 +12,20 @@ class Config:
     stale_hours: float = 24.0
     max_pages_per_leaflet: int = 150
     auto_refresh: bool = True
+    receipt_sources: tuple[dict, ...] = ()
 
     def __post_init__(self):
+        keys=set()
+        for source in self.receipt_sources:
+            if set(source)-{'provider','account','client','export_dir'} or source.get('provider') not in ('biedronka','zabka'):
+                raise ValueError('Invalid receipt source')
+            if not re.fullmatch(r'[a-z0-9_-]{1,48}',source.get('account','default')):
+                raise ValueError('Invalid receipt account')
+            if not all(isinstance(source.get(k),str) and Path(source[k]).is_absolute() for k in ('client','export_dir')):
+                raise ValueError('Receipt client and export_dir must be absolute local paths')
+            key=(source['provider'],source.get('account','default'))
+            if key in keys:raise ValueError('Duplicate receipt source/account')
+            keys.add(key)
         if not isinstance(self.auto_refresh,bool):
             raise ValueError('auto_refresh must be boolean')
         if not 1 <= len(self.stores) <= 12 or any(not re.fullmatch(r'[a-z0-9-]+', s) for s in self.stores):
