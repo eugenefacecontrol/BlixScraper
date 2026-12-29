@@ -14,8 +14,8 @@ def test_actual_stdio_protocol(tmp_path):
                 result=await client.initialize()
                 assert result.serverInfo.name=='Blix shopping assistant'
                 tools=(await client.list_tools()).tools
-                assert {t.name for t in tools}=={'data_status','search_offers','get_offer','compare_basket','refresh_offers','search_history','add_receipt','search_purchases','delete_receipt','get_receipt','search_products','link_purchase_product','purchase_price_history'}
-                assert all(t.annotations.readOnlyHint for t in tools if t.name not in {'refresh_offers','add_receipt','delete_receipt','link_purchase_product'})
+                assert {t.name for t in tools}=={'data_status','search_offers','get_offer','compare_basket','refresh_offers','search_history','add_receipt','search_purchases','delete_receipt','get_receipt','search_products','link_purchase_product','purchase_price_history','get_shakeomat','reveal_shakeomat','shakeomat_status'}
+                assert all(t.annotations.readOnlyHint for t in tools if t.name not in {'refresh_offers','add_receipt','delete_receipt','link_purchase_product','reveal_shakeomat'})
                 assert not next(t for t in tools if t.name=='refresh_offers').annotations.readOnlyHint
                 for name,args in [('data_status',{}),('search_history',{'query':'яйца','since':'2026-09-01'}),('search_offers',{'query':'молоко'}),
                                   ('compare_basket',{'items':[{'query':'mleko','quantity':2,'unit':'l'}]} )]:
