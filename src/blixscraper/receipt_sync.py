@@ -1,5 +1,8 @@
 """Import retailer exports. Credentials and authentication stay in retailer clients."""
 import base64
+from contextlib import nullcontext
+from dataclasses import replace
+from uuid import uuid4
 from datetime import datetime
 from decimal import Decimal
 import fcntl
@@ -78,8 +81,8 @@ class ReceiptSync:
         return {'configured_sources':len(self.config.receipt_sources),'scheduler_alive':bool(self.worker and self.worker.is_alive()),
                 'last_run':json.loads(row['payload']) if row else None}
 
-    def run(self,export=True):
-        with open(self.db.path+'.receipts.lock','a+') as lock:
+    def run(self,export=True,_lock=None):
+        with (nullcontext(_lock) if _lock is not None else open(self.db.path+'.receipts.lock','a+')) as lock:
             try:fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
             except BlockingIOError:return {'state':'already_running'}
             result={'started_at':datetime.now(WARSAW).isoformat(),'sources':[]}
@@ -135,3 +138,52 @@ class ReceiptSync:
                 except Exception:log.exception('receipt_sync_failed; next attempt in one hour')
                 self.stop_event.wait(3600)
         self.worker=threading.Thread(target=loop,daemon=True,name='receipt-sync');self.worker.start()
+
+    def save_job(self,job):
+        with self.db.connect() as conn:
+            conn.execute('INSERT OR REPLACE INTO receipt_sync_jobs VALUES(?,?)',(job['job_id'],json.dumps(job)))
+
+    def job_status(self,job_id):
+        with self.db.connect() as conn:
+            row=conn.execute('SELECT payload FROM receipt_sync_jobs WHERE id=?',(job_id,)).fetchone()
+        if not row:raise ValueError('Unknown purchase refresh job_id')
+        job=json.loads(row['payload'])
+        if job['state']=='running':
+            with open(self.db.path+'.receipts.lock','a+') as lock:
+                try:fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+                except BlockingIOError:return job
+                with self.db.connect() as conn:
+                    job=json.loads(conn.execute('SELECT payload FROM receipt_sync_jobs WHERE id=?',(job_id,)).fetchone()['payload'])
+                if job['state']=='running':job['state']='interrupted'
+        return job
+
+    def request_refresh(self,providers=None,accounts=None):
+        sources=self.config.receipt_sources
+        for values,available in [(providers,{s['provider'] for s in sources}),(accounts,{s.get('account','default') for s in sources})]:
+            if values is not None and (not values or len(values)!=len(set(values)) or not set(values)<=available):
+                raise ValueError('Select unique configured providers/accounts')
+        selected=tuple(s for s in sources if (providers is None or s['provider'] in providers) and (accounts is None or s.get('account','default') in accounts))
+        if not selected:raise ValueError('No matching configured purchase sources')
+        lock=open(self.db.path+'.receipts.lock','a+')
+        try:fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        except BlockingIOError:
+            lock.close()
+            return {'accepted':False,'reason':'busy','note':'Receipt sync or Shakeomat is already running. Check data_status and retry later; no second export started.'}
+        job={'job_id':uuid4().hex,'state':'running','started_at':datetime.now(WARSAW).isoformat(),
+             'selected_sources':[{'provider':s['provider'],'account':s.get('account','default')} for s in selected]}
+        def work():
+            try:
+                result=ReceiptSync(replace(self.config,receipt_sources=selected),self.db).run(_lock=lock)
+                job.update(state=result['state'],result=result)
+            except Exception as e:
+                log.error('purchase_refresh_job_failed job_id=%s error_type=%s',job['job_id'],type(e).__name__)
+                job.update(state='failed',error_type=type(e).__name__)
+            finally:
+                try:
+                    job['finished_at']=datetime.now(WARSAW).isoformat();self.save_job(job)
+                finally:lock.close()
+        try:
+            self.save_job(job)
+            threading.Thread(target=work,daemon=True,name='purchase-refresh').start()
+        except Exception:lock.close();raise
+        return {'accepted':True,'job_id':job['job_id'],'state':'running','next_step':'Poll purchase_refresh_status(job_id). Only after completion use search_purchases; never repeat refresh to poll.'}

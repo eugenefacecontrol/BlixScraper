@@ -130,4 +130,16 @@ def create_server(config=None):
         """Read persisted reveal-job results by job_id. No network or reveal. Report each account separately, successful new offers, prices, limits, card requirement and expiry; preserve uncertainty. Interrupted or failed jobs must not be blindly restarted; inspect retailer journals first. Dates from server are UTC; display Europe/Warsaw."""
         return shakeomat.status(job_id)
 
+    @mcp.tool(annotations=ToolAnnotations(readOnlyHint=False,destructiveHint=False,idempotentHint=False,openWorldHint=True))
+    @observed
+    def refresh_purchases(providers: list[str] | None = None, accounts: list[str] | None = None) -> dict:
+        """Use when user asks to fetch/sync/update purchases or latest receipts from connected retailer accounts. Starts background export AND import into local purchase database, not completed data. Optional providers: configured biedronka/zabka; accounts: configured labels default/katya. Null filters select all configured sources. For Biedronka both accounts pass providers=['biedronka'], accounts=['default','katya']. Returns job_id: poll purchase_refresh_status, do not repeat refresh to poll. Busy means another import or Shakeomat holds the shared lock; no duplicate export is started. Preserves transaction dedup, isolates errors per source, never logs in or requests SMS. No arbitrary paths/commands/tokens. Does not refresh Blix promotions, reveal cards or make purchases."""
+        return receipt_sync.request_refresh(providers,accounts)
+
+    @mcp.tool(annotations=read)
+    @observed
+    def purchase_refresh_status(job_id: str) -> dict:
+        """Read purchase-refresh job progress/result, selected profiles, counts saved/duplicates and errors. Running is not completion; successful sources may import even if others fail. Interrupted needs a fresh deliberate refresh after checking data_status. After completed/completed_with_errors call search_purchases with requested dates. No network or import in this tool."""
+        return receipt_sync.job_status(job_id)
+
     return mcp

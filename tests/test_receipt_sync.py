@@ -85,3 +85,49 @@ def test_sync_config_rejects_duplicate_accounts_and_relative_scripts(setup,tmp_p
     cfg,_=setup;s=source('zabka',tmp_path)
     with pytest.raises(ValueError):replace(cfg,receipt_sources=(s,s))
     with pytest.raises(ValueError):replace(cfg,receipt_sources=({**s,'client':'relative.py'},))
+
+
+def test_manual_background_refresh_selected_accounts_and_dedup(setup,tmp_path,monkeypatch):
+    from threading import Event
+    cfg,db=setup;root=tmp_path/'b';fixture('biedronka',root)
+    cfg=replace(cfg,receipt_sources=(source('biedronka',root),source('biedronka',root,'katya')))
+    monkeypatch.setattr('blixscraper.receipt_sync.subprocess.run',lambda *a,**k:None)
+    sync=ReceiptSync(cfg,db);done=Event();original=sync.save_job
+    def save(job):
+        original(job)
+        if job['state']!='running':done.set()
+    monkeypatch.setattr(sync,'save_job',save)
+    started=sync.request_refresh(['biedronka'],['katya'])
+    assert started['accepted'] and done.wait(2)
+    result=sync.job_status(started['job_id'])
+    assert result['state']=='completed' and len(result['result']['sources'])==1
+    assert result['result']['sources'][0]['account']=='katya'
+    assert result['result']['sources'][0]['saved']==1
+    done.clear();again=sync.request_refresh(['biedronka'],['katya']);assert done.wait(2)
+    assert sync.job_status(again['job_id'])['result']['sources'][0]['duplicates']==1
+
+
+def test_manual_refresh_busy_invalid_and_interrupted(setup,tmp_path):
+    import fcntl
+    cfg,db=setup;cfg=replace(cfg,receipt_sources=(source('biedronka',tmp_path),));sync=ReceiptSync(cfg,db)
+    with open(db.path+'.receipts.lock','a+') as lock:
+        fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        assert sync.request_refresh()['reason']=='busy'
+    for providers,accounts in [(['evil'],None),(None,[]),(None,['default','default']),(None,['missing'])]:
+        with pytest.raises(ValueError):sync.request_refresh(providers,accounts)
+    sync.save_job({'job_id':'old','state':'running'})
+    assert sync.job_status('old')['state']=='interrupted'
+
+
+def test_manual_refresh_worker_failure_persists_and_releases_lock(setup,tmp_path,monkeypatch):
+    from threading import Event
+    cfg,db=setup;cfg=replace(cfg,receipt_sources=(source('biedronka',tmp_path),));sync=ReceiptSync(cfg,db)
+    done=Event();save=sync.save_job
+    def record(job):
+        save(job)
+        if job['state']!='running':done.set()
+    monkeypatch.setattr(sync,'save_job',record)
+    def fail(*a,**kw):raise OSError('database temporarily unavailable')
+    monkeypatch.setattr(ReceiptSync,'run',fail)
+    started=sync.request_refresh();assert done.wait(2)
+    assert sync.job_status(started['job_id'])['state']=='failed'

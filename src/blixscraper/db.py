@@ -10,6 +10,7 @@ class Database:
         Path(path).parent.mkdir(parents=True, exist_ok=True)
         with self.connect() as db:
             db.executescript('''
+            CREATE TABLE IF NOT EXISTS receipt_sync_jobs(id TEXT PRIMARY KEY, payload TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS shakeomat_jobs(id TEXT PRIMARY KEY, payload TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS receipt_duplicates(duplicate_id TEXT PRIMARY KEY REFERENCES receipts(id) ON DELETE CASCADE, canonical_id TEXT NOT NULL REFERENCES receipts(id) ON DELETE CASCADE, payload TEXT NOT NULL, CHECK(duplicate_id!=canonical_id));
             CREATE TABLE IF NOT EXISTS receipt_sync_state(id INTEGER PRIMARY KEY CHECK(id=1), payload TEXT NOT NULL);
