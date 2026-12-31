@@ -175,6 +175,7 @@ class Purchases:
             receipts=[json.loads(r['payload']) for r in db.execute('SELECT payload FROM receipts WHERE purchased_on BETWEEN ? AND ? AND NOT EXISTS (SELECT 1 FROM receipt_duplicates WHERE duplicate_id=receipts.id) ORDER BY purchased_on DESC,id',(since,until))]
             indexed={(r['receipt_id'],r['line_index']):json.loads(r['payload']) for r in db.execute('SELECT * FROM receipt_items')}
             products={r['id']:json.loads(r['payload']) for r in db.execute('SELECT * FROM products')}
+            buyers={r['receipt_id']:r['buyer'] for r in db.execute('SELECT * FROM receipt_buyers')}
         receipts.sort(key=lambda r:(r['purchased_on'],datetime.fromisoformat(r['purchased_at']).timestamp() if r.get('purchased_at') else float('-inf'),r['receipt_id']),reverse=True)
         rows=[]
         for receipt in receipts:
@@ -187,7 +188,7 @@ class Purchases:
                 product=products[item['product_id']]
                 text=fold(product['name']+' '+item['name']+' '+(item['receipt_name'] or ''))
                 if all(term in text for term in fold(query).split()):
-                    rows.append({**item,'receipt_id':receipt['receipt_id'],'line_index':index,'store':receipt['store'],'purchased_on':receipt['purchased_on'],'purchased_at':receipt.get('purchased_at'),'store_address':receipt.get('store_address'),'product':product,'currency':'PLN'})
+                    rows.append({**item,'receipt_id':receipt['receipt_id'],'line_index':index,'purchased_by':buyers.get(receipt['receipt_id']),'store':receipt['store'],'purchased_on':receipt['purchased_on'],'purchased_at':receipt.get('purchased_at'),'store_address':receipt.get('store_address'),'product':product,'currency':'PLN'})
         return {'purchases':rows[offset:offset+limit],'total_matches':len(rows),
                 'next_offset':offset+limit if len(rows)>offset+limit else None,
                 'warning':'Historical net payments from user text, not live prices or remaining inventory. Unit prices comparable only for matching products, quantities and units.'}
@@ -204,6 +205,8 @@ class Purchases:
             receipt=json.loads(row['payload'])
             duplicate=db.execute('SELECT canonical_id,payload FROM receipt_duplicates WHERE duplicate_id=?',(receipt_id,)).fetchone()
             receipt['duplicate_of']=duplicate['canonical_id'] if duplicate else None
+            buyer=db.execute('SELECT buyer FROM receipt_buyers WHERE receipt_id=?',(receipt['duplicate_of'] or receipt_id,)).fetchone()
+            receipt['purchased_by']=buyer['buyer'] if buyer else None
             receipt['items']=[json.loads(r['payload']) for r in db.execute('SELECT payload FROM receipt_items WHERE receipt_id=? ORDER BY line_index',(receipt_id,))]
             return receipt
 

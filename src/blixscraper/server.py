@@ -6,6 +6,7 @@ from .engine import Shopping
 from .refresh import RefreshManager
 from .receipt_sync import ReceiptSync
 from .shakeomat import Shakeomat
+from .receipt_metadata import ReceiptMetadata
 from .diagnostics import configure, observed
 from .purchases import Purchases, PurchaseItem
 
@@ -17,6 +18,7 @@ def create_server(config=None):
     db = Database(config.database)
     shop = Shopping(config,db)
     purchases = Purchases(db)
+    receipt_metadata=ReceiptMetadata(db)
     refresh = RefreshManager(config,db)
     refresh.start_daily_scheduler()
     shakeomat=Shakeomat(config,db)
@@ -141,5 +143,18 @@ def create_server(config=None):
     def purchase_refresh_status(job_id: str) -> dict:
         """Read purchase-refresh job progress/result, selected profiles, counts saved/duplicates and errors. Running is not completion; successful sources may import even if others fail. Interrupted needs a fresh deliberate refresh after checking data_status. After completed/completed_with_errors call search_purchases with requested dates. No network or import in this tool."""
         return receipt_sync.job_status(job_id)
+
+    @mcp.tool(annotations=read)
+    @observed
+    def list_receipts(since: str | None = None, until: str | None = None, store: str | None = None,
+                      account: str | None = None, purchased_by: str | None = None, limit: int = 20, offset: int = 0) -> dict:
+        """List saved receipt summaries NEWEST FIRST, including receipt_id, date, total, source account and explicit purchased_by label. Dates YYYY-MM-DD. Use this for latest receipts; search_purchases lists item lines and requires pagination. Call refresh_purchases first to fetch retailer data not yet imported, then poll its job status. Null buyer means unknown, never infer from account. Get full receipt with get_receipt(receipt_id). Marked duplicates excluded."""
+        return receipt_metadata.list(since,until,store,account,purchased_by,limit,offset)
+
+    @mcp.tool(annotations=ToolAnnotations(readOnlyHint=False,destructiveHint=False,idempotentHint=True,openWorldHint=False))
+    @observed
+    def set_receipt_buyer(receipt_ids: list[str], purchased_by: str | None) -> dict:
+        """Set who bought the goods for selected 1..100 receipt IDs ONLY from explicit user attribution. Account label katya/default does not identify purchaser. purchased_by is a user label; null clears it. Resolve duplicate IDs to their canonical receipt, preserve all original purchase data and profile. Get IDs from list_receipts/get_receipt. Do not assign everyone in a profile without explicit user instruction."""
+        return receipt_metadata.assign(receipt_ids,purchased_by)
 
     return mcp
