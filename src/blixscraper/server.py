@@ -7,6 +7,7 @@ from .refresh import RefreshManager
 from .receipt_sync import ReceiptSync
 from .shakeomat import Shakeomat
 from .receipt_metadata import ReceiptMetadata
+from .live_receipts import LiveReceipts
 from .diagnostics import configure, observed
 from .purchases import Purchases, PurchaseItem
 
@@ -19,6 +20,7 @@ def create_server(config=None):
     shop = Shopping(config,db)
     purchases = Purchases(db)
     receipt_metadata=ReceiptMetadata(db)
+    live_receipts=LiveReceipts(config,db)
     refresh = RefreshManager(config,db)
     refresh.start_daily_scheduler()
     shakeomat=Shakeomat(config,db)
@@ -156,5 +158,12 @@ def create_server(config=None):
     def set_receipt_buyer(receipt_ids: list[str], purchased_by: str | None) -> dict:
         """Set who bought the goods for selected 1..100 receipt IDs ONLY from explicit user attribution. Account label katya/default does not identify purchaser. purchased_by is a user label; null clears it. Resolve duplicate IDs to their canonical receipt, preserve all original purchase data and profile. Get IDs from list_receipts/get_receipt. Do not assign everyone in a profile without explicit user instruction."""
         return receipt_metadata.assign(receipt_ids,purchased_by)
+
+    @mcp.tool(annotations=ToolAnnotations(readOnlyHint=True,destructiveHint=False,idempotentHint=True,openWorldHint=True))
+    @observed
+    def check_biedronka_receipts(since: str | None = None, until: str | None = None,
+                                accounts: list[str] | None = None, limit: int = 50, offset: int = 0) -> dict:
+        """DIRECT LIVE check of Biedronka receipt summaries, bypassing local purchase cache and hourly import. Use when user asks whether today's/new receipts exist at retailer. Dates YYYY-MM-DD default today Warsaw; accounts default all configured Biedronka profiles. Fresh current-transactions listing, not archive. Returns dates/totals and imported flag/local receipt_id. Does NOT import or fetch item details; use refresh_purchases then its status to import, get_receipt for saved details. Busy/error/timeout is not absence of receipts; report per-account results and uncertainty. Uses retailer client Keychain auth and shared receipt/Shakeomat lock; no SMS, security changes or purchases. Pagination applies to returned live summaries."""
+        return live_receipts.check(since,until,accounts,limit,offset)
 
     return mcp
